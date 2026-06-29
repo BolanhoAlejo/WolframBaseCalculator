@@ -9,8 +9,8 @@ import pyqtgraph as pg
 
 try:
     from engine_math import (generar_puntos_grafica, ejecutar_en_wolfram, 
-                             obtener_raices, obtener_extremos, 
-                             evaluar_en_puntos, calcular_area_definida)
+                             obtener_raices, obtener_extremos, obtener_intersecciones,
+                             evaluar_en_puntos, calcular_area_definida, calcular_area_entre_curvas)
     MOTOR_WOLFRAM_ACTIVO = True
 except ImportError:
     MOTOR_WOLFRAM_ACTIVO = False
@@ -83,7 +83,7 @@ class MegaCalculadora(QMainWindow):
         else:
             self.btn_volver.show()
             if index == 1: self.titulo_header.setText("Cálculo Simbólico")
-            elif index == 2: self.titulo_header.setText("Gráficador 2D")
+            elif index == 2: self.titulo_header.setText("Gráficador Avanzado")
             elif index == 3: self.titulo_header.setText("Consola Wolfram")
 
     def crear_menu_principal(self):
@@ -100,7 +100,7 @@ class MegaCalculadora(QMainWindow):
         """
         apps = [
             ("Cálculo\nƒ(x)", lambda: self.abrir_app(1, self.input_expresion)),
-            ("Gráficos\n📈", lambda: self.abrir_app(2, self.input_grafico)),
+            ("Gráficos\n📈", lambda: self.abrir_app(2, self.input_f)),
             ("Consola\n>_", lambda: self.abrir_app(3, self.input_consola)),
             ("Electrónica\nΩ", None), ("Química\n⌬", None),
             ("Ajustes\n⚙", None)
@@ -222,12 +222,16 @@ class MegaCalculadora(QMainWindow):
         self.plot_widget.addItem(eje_x)
         self.plot_widget.addItem(eje_y)
         
-        self.curva = self.plot_widget.plot(pen=pg.mkPen(color='#D4D4D4', width=2))
+        self.curva_f = self.plot_widget.plot(pen=pg.mkPen(color='#3B82F6', width=2))
+        self.curva_g = self.plot_widget.plot(pen=pg.mkPen(color='#EF4444', width=2))
         
-        self.scatter_raices = pg.ScatterPlotItem(size=12, pen=pg.mkPen(None), brush=pg.mkBrush(255, 0, 0, 200))
-        self.scatter_extremos = pg.ScatterPlotItem(size=12, pen=pg.mkPen(None), brush=pg.mkBrush(0, 150, 255, 200))
+        self.scatter_raices = pg.ScatterPlotItem(size=10, pen=pg.mkPen(None), brush=pg.mkBrush(255, 0, 0, 200))
+        self.scatter_extremos = pg.ScatterPlotItem(size=10, pen=pg.mkPen(None), brush=pg.mkBrush(0, 150, 255, 200))
+        self.scatter_intersecciones = pg.ScatterPlotItem(size=10, pen=pg.mkPen(None), brush=pg.mkBrush(255, 255, 0, 200))
         self.plot_widget.addItem(self.scatter_raices)
         self.plot_widget.addItem(self.scatter_extremos)
+        self.plot_widget.addItem(self.scatter_intersecciones)
+        self.item_area = None
         
         self.timer_grafico = QTimer()
         self.timer_grafico.setSingleShot(True)
@@ -239,47 +243,85 @@ class MegaCalculadora(QMainWindow):
         lay_herr = QHBoxLayout(barra_herramientas)
         lay_herr.setContentsMargins(10, 5, 10, 5)
         
-        estilo_btn_herr = "QPushButton { background-color: #202020; color: #D4D4D4; border-radius: 4px; border: 1px solid #2A2A2A; padding: 5px; font-size: 13px; } QPushButton:pressed { background-color: #333333; }"
+        estilo_btn_herr = "QPushButton { background-color: #202020; color: #D4D4D4; border-radius: 4px; border: 1px solid #2A2A2A; padding: 4px; font-size: 13px; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; } QPushButton:pressed { background-color: #333333; }"
+        estilo_input_herr = "QLineEdit { border: 1px solid #333333; border-radius: 3px; background: #0D0D0D; color: #FFFFFF; font-size: 12px; font-family: 'Cambria Math', 'Times New Roman', serif; }"
         
         btn_raices = QPushButton("Raíces")
         btn_extremos = QPushButton("Extremos")
-        btn_area = QPushButton("Área en Vista")
+        btn_intersec = QPushButton("Intersecar")
+        btn_area = QPushButton("Área")
+        
         btn_raices.setStyleSheet(estilo_btn_herr)
         btn_extremos.setStyleSheet(estilo_btn_herr)
+        btn_intersec.setStyleSheet(estilo_btn_herr)
         btn_area.setStyleSheet(estilo_btn_herr)
         
         btn_raices.clicked.connect(self.herramienta_raices)
         btn_extremos.clicked.connect(self.herramienta_extremos)
+        btn_intersec.clicked.connect(self.herramienta_intersecciones)
         btn_area.clicked.connect(self.herramienta_area)
         
+        lbl_a = QLabel(" a:")
+        lbl_b = QLabel(" b:")
+        lbl_a.setStyleSheet("color: #A3A3A3; font-size: 13px;")
+        lbl_b.setStyleSheet("color: #A3A3A3; font-size: 13px;")
+        
+        self.input_a = QLineEdit()
+        self.input_b = QLineEdit()
+        self.input_a.setFixedWidth(40)
+        self.input_b.setFixedWidth(40)
+        self.input_a.setStyleSheet(estilo_input_herr)
+        self.input_b.setStyleSheet(estilo_input_herr)
+        
         self.lbl_info = QLabel("")
-        self.lbl_info.setStyleSheet("color: #10B981; font-size: 14px; font-weight: bold;")
+        self.lbl_info.setStyleSheet("color: #10B981; font-size: 14px; font-weight: bold; margin-left: 10px;")
         
         lay_herr.addWidget(btn_raices)
         lay_herr.addWidget(btn_extremos)
+        lay_herr.addWidget(btn_intersec)
+        lay_herr.addWidget(lbl_a)
+        lay_herr.addWidget(self.input_a)
+        lay_herr.addWidget(lbl_b)
+        lay_herr.addWidget(self.input_b)
         lay_herr.addWidget(btn_area)
         lay_herr.addStretch()
         lay_herr.addWidget(self.lbl_info)
         
         barra_inferior = QFrame()
-        barra_inferior.setFixedHeight(55)
-        barra_inferior.setStyleSheet("background-color: #141414;")
+        barra_inferior.setStyleSheet("background-color: #141414; border-top: 1px solid #262626;")
         lay_inf = QHBoxLayout(barra_inferior)
+        lay_inf.setContentsMargins(10, 5, 10, 5)
         
-        label = QLabel("ƒ(x) =")
-        label.setStyleSheet("font-size: 18px; color: #A3A3A3; font-family: 'Cambria Math', 'Times New Roman', serif; font-style: italic;")
+        lay_funcs = QVBoxLayout()
+        lay_funcs.setSpacing(5)
         
-        self.input_grafico = QLineEdit()
-        self.input_grafico.setStyleSheet("border: 1px solid #333333; border-radius: 6px; padding: 5px; font-size: 18px; background: #1A1A1A; color: #FFFFFF; font-family: 'Cambria Math', 'Times New Roman', serif;")
-        self.input_grafico.returnPressed.connect(self.procesar_grafico)
+        lay_f = QHBoxLayout()
+        lbl_f = QLabel("ƒ(x) =")
+        lbl_f.setStyleSheet("font-size: 16px; color: #3B82F6; font-family: 'Cambria Math', 'Times New Roman', serif; font-style: italic;")
+        self.input_f = QLineEdit()
+        self.input_f.setStyleSheet("border: 1px solid #333333; border-radius: 4px; padding: 2px 5px; font-size: 16px; background: #1A1A1A; color: #FFFFFF; font-family: 'Cambria Math', 'Times New Roman', serif;")
+        self.input_f.returnPressed.connect(self.procesar_grafico)
+        lay_f.addWidget(lbl_f)
+        lay_f.addWidget(self.input_f)
+        
+        lay_g = QHBoxLayout()
+        lbl_g = QLabel("g(x) =")
+        lbl_g.setStyleSheet("font-size: 16px; color: #EF4444; font-family: 'Cambria Math', 'Times New Roman', serif; font-style: italic;")
+        self.input_g = QLineEdit()
+        self.input_g.setStyleSheet("border: 1px solid #333333; border-radius: 4px; padding: 2px 5px; font-size: 16px; background: #1A1A1A; color: #FFFFFF; font-family: 'Cambria Math', 'Times New Roman', serif;")
+        self.input_g.returnPressed.connect(self.procesar_grafico)
+        lay_g.addWidget(lbl_g)
+        lay_g.addWidget(self.input_g)
+        
+        lay_funcs.addLayout(lay_f)
+        lay_funcs.addLayout(lay_g)
         
         btn_graficar = QPushButton("Graficar")
-        btn_graficar.setFixedSize(80, 35)
-        btn_graficar.setStyleSheet("background-color: #2D2D2D; color: #FFFFFF; border-radius: 6px; font-size: 14px; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;")
+        btn_graficar.setFixedSize(80, 60)
+        btn_graficar.setStyleSheet("background-color: #2D2D2D; color: #FFFFFF; border-radius: 6px; font-size: 14px; font-weight: bold; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;")
         btn_graficar.clicked.connect(self.procesar_grafico)
         
-        lay_inf.addWidget(label)
-        lay_inf.addWidget(self.input_grafico)
+        lay_inf.addLayout(lay_funcs)
         lay_inf.addWidget(btn_graficar)
         
         layout.addWidget(self.plot_widget)
@@ -292,49 +334,64 @@ class MegaCalculadora(QMainWindow):
         self.timer_grafico.start(150)
         self.scatter_raices.setData([], [])
         self.scatter_extremos.setData([], [])
+        self.scatter_intersecciones.setData([], [])
+        if self.item_area is not None:
+            self.plot_widget.removeItem(self.item_area)
+            self.item_area = None
         self.lbl_info.setText("")
 
     def actualizar_grafico_dinamico(self):
-        expresion = self.input_grafico.text().strip()
-        if not expresion or not MOTOR_WOLFRAM_ACTIVO: return
+        if not MOTOR_WOLFRAM_ACTIVO: return
+        expr_f = self.input_f.text().strip()
+        expr_g = self.input_g.text().strip()
+        
         rango_x = self.plot_widget.viewRange()[0]
         x_min, x_max = rango_x[0], rango_x[1]
         span = x_max - x_min
-        x_vals, y_vals = generar_puntos_grafica(expresion, x_min - span*0.5, x_max + span*0.5, 300)
-        if x_vals and y_vals:
-            self.curva.setData(x_vals, y_vals)
+        
+        if expr_f:
+            x_vals, y_vals = generar_puntos_grafica(expr_f, x_min - span*0.5, x_max + span*0.5, 300)
+            if x_vals and y_vals: self.curva_f.setData(x_vals, y_vals)
+        else:
+            self.curva_f.setData([], [])
+            
+        if expr_g:
+            x_vals, y_vals = generar_puntos_grafica(expr_g, x_min - span*0.5, x_max + span*0.5, 300)
+            if x_vals and y_vals: self.curva_g.setData(x_vals, y_vals)
+        else:
+            self.curva_g.setData([], [])
 
     def procesar_grafico(self):
         self.actualizar_grafico_dinamico()
 
     def herramienta_raices(self):
-        expresion = self.input_grafico.text().strip()
-        if not expresion or not MOTOR_WOLFRAM_ACTIVO: return
+        expr_f = self.input_f.text().strip()
+        if not expr_f or not MOTOR_WOLFRAM_ACTIVO: return
         rango_x = self.plot_widget.viewRange()[0]
         x_min, x_max = rango_x[0], rango_x[1]
         self.lbl_info.setText("Calculando...")
         QApplication.processEvents()
         
-        raices_x = obtener_raices(expresion, x_min, x_max)
+        raices_x = obtener_raices(expr_f, x_min, x_max)
         if raices_x:
             raices_y = [0] * len(raices_x)
             self.scatter_raices.setData(raices_x, raices_y)
-            self.lbl_info.setText(f"{len(raices_x)} raíz/raíces")
+            self.lbl_info.setText(f"{len(raices_x)} raíz(ces)")
         else:
             self.scatter_raices.setData([], [])
             self.lbl_info.setText("Sin raíces en vista")
 
     def herramienta_extremos(self):
-        expresion = self.input_grafico.text().strip()
-        if not expresion or not MOTOR_WOLFRAM_ACTIVO: return
+        expr_f = self.input_f.text().strip()
+        if not expr_f or not MOTOR_WOLFRAM_ACTIVO: return
         rango_x = self.plot_widget.viewRange()[0]
         x_min, x_max = rango_x[0], rango_x[1]
         self.lbl_info.setText("Calculando...")
         QApplication.processEvents()
         
-        extremos_x = obtener_extremos(expresion, x_min, x_max)
+        extremos_x = obtener_extremos(expr_f, x_min, x_max)
         if extremos_x:
-            extremos_y = evaluar_en_puntos(expresion, extremos_x)
+            extremos_y = evaluar_en_puntos(expr_f, extremos_x)
             if len(extremos_x) == len(extremos_y):
                 self.scatter_extremos.setData(extremos_x, extremos_y)
                 self.lbl_info.setText(f"{len(extremos_x)} extremo(s)")
@@ -344,15 +401,64 @@ class MegaCalculadora(QMainWindow):
             self.scatter_extremos.setData([], [])
             self.lbl_info.setText("Sin extremos en vista")
 
-    def herramienta_area(self):
-        expresion = self.input_grafico.text().strip()
-        if not expresion or not MOTOR_WOLFRAM_ACTIVO: return
+    def herramienta_intersecciones(self):
+        expr_f = self.input_f.text().strip()
+        expr_g = self.input_g.text().strip()
+        if not expr_f or not expr_g or not MOTOR_WOLFRAM_ACTIVO: return
         rango_x = self.plot_widget.viewRange()[0]
         x_min, x_max = rango_x[0], rango_x[1]
         self.lbl_info.setText("Calculando...")
         QApplication.processEvents()
         
-        area = calcular_area_definida(expresion, x_min, x_max)
+        intersec_x = obtener_intersecciones(expr_f, expr_g, x_min, x_max)
+        if intersec_x:
+            intersec_y = evaluar_en_puntos(expr_f, intersec_x)
+            if len(intersec_x) == len(intersec_y):
+                self.scatter_intersecciones.setData(intersec_x, intersec_y)
+                self.lbl_info.setText(f"{len(intersec_x)} int.")
+            else:
+                self.lbl_info.setText("Error al evaluar")
+        else:
+            self.scatter_intersecciones.setData([], [])
+            self.lbl_info.setText("Sin intersecciones")
+
+    def herramienta_area(self):
+        expr_f = self.input_f.text().strip()
+        expr_g = self.input_g.text().strip()
+        if not expr_f or not MOTOR_WOLFRAM_ACTIVO: return
+        
+        str_a = self.input_a.text().strip()
+        str_b = self.input_b.text().strip()
+        
+        try:
+            x_min = float(str_a) if str_a else self.plot_widget.viewRange()[0][0]
+            x_max = float(str_b) if str_b else self.plot_widget.viewRange()[0][1]
+        except ValueError:
+            self.lbl_info.setText("Límites inválidos")
+            return
+            
+        self.lbl_info.setText("Calculando...")
+        QApplication.processEvents()
+        
+        if self.item_area is not None:
+            self.plot_widget.removeItem(self.item_area)
+            self.item_area = None
+            
+        x_vals, y_vals_f = generar_puntos_grafica(expr_f, x_min, x_max, 200)
+        
+        if expr_g:
+            _, y_vals_g = generar_puntos_grafica(expr_g, x_min, x_max, 200)
+            area = calcular_area_entre_curvas(expr_f, expr_g, x_min, x_max)
+        else:
+            y_vals_g = [0] * len(x_vals)
+            area = calcular_area_definida(expr_f, x_min, x_max)
+            
+        if x_vals and y_vals_f:
+            curva1 = pg.PlotCurveItem(x_vals, y_vals_f)
+            curva2 = pg.PlotCurveItem(x_vals, y_vals_g)
+            self.item_area = pg.FillBetweenItem(curva1, curva2, brush=pg.mkBrush(0, 122, 204, 120))
+            self.plot_widget.addItem(self.item_area)
+            
         self.lbl_info.setText(f"Área ≈ {area}")
 
     def crear_pantalla_consola(self):

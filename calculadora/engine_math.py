@@ -52,11 +52,15 @@ def generar_puntos_grafica(expresion, x_min=-10, x_max=10, puntos=300):
         return None, None
 
 def obtener_raices(expresion, x_min, x_max):
-    comando = f"Cases[N[Solve[{expresion} == 0 && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]"
+    comando = f"Quiet[Cases[N[Solve[{expresion} == 0 && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]]"
     return analizar_lista_wolfram(comando)
 
 def obtener_extremos(expresion, x_min, x_max):
-    comando = f"Cases[N[Solve[D[{expresion}, x] == 0 && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]"
+    comando = f"Quiet[Cases[N[Solve[D[{expresion}, x] == 0 && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]]"
+    return analizar_lista_wolfram(comando)
+
+def obtener_intersecciones(expresion1, expresion2, x_min, x_max):
+    comando = f"Quiet[Cases[N[Solve[{expresion1} == {expresion2} && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]]"
     return analizar_lista_wolfram(comando)
 
 def evaluar_en_puntos(expresion, puntos_x):
@@ -66,7 +70,11 @@ def evaluar_en_puntos(expresion, puntos_x):
     return analizar_lista_wolfram(comando)
 
 def calcular_area_definida(expresion, x_min, x_max):
-    comando = f"N[Integrate[{expresion}, {{x, {x_min}, {x_max}}}]]"
+    comando = f"Quiet[N[Integrate[{expresion}, {{x, {x_min}, {x_max}}}]]]"
+    return ejecutar_en_wolfram(comando)
+
+def calcular_area_entre_curvas(expresion1, expresion2, x_min, x_max):
+    comando = f"Quiet[N[Integrate[Abs[({expresion1}) - ({expresion2})], {{x, {x_min}, {x_max}}}]]]"
     return ejecutar_en_wolfram(comando)
 
 def derivar(expresion, variable="x"):
