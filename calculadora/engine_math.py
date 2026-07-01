@@ -1,6 +1,7 @@
 from wolframclient.evaluation import WolframLanguageSession
 from wolframclient.language import wlexpr
 import atexit
+import numpy as np
 
 RUTA_WOLFRAM = '/mnt/Datos/Wolfram/Executables/wolfram'
 
@@ -26,20 +27,27 @@ def ejecutar_en_wolfram(comando_exacto):
         comando_limpio = f"ToString[{comando_exacto}, InputForm]"
         resultado = sesion.evaluate(wlexpr(comando_limpio))
         return str(resultado).strip("'").strip('"')
-    except Exception:
-        return "Error"
+    except Exception as e:
+        return f"Error: {str(e)}"
 
 def analizar_lista_wolfram(comando):
-    res = ejecutar_en_wolfram(comando).replace("{", "").replace("}", "")
-    if not res.strip() or res == "Error": 
+    res = ejecutar_en_wolfram(comando)
+    res = res.replace("{", "").replace("}", "")
+    if not res.strip() or "Error" in res or "x" in res: 
         return []
     valores = []
     for v in res.split(","):
-        try: valores.append(float(v.strip()))
+        try: 
+            val = v.strip()
+            if val: valores.append(float(val))
         except: pass
     return valores
 
-def generar_puntos_grafica(expresion, x_min=-10, x_max=10, puntos=300):
+def obtener_intersecciones(expresion1, expresion2, x_min, x_max):
+    comando = f"Quiet[x /. NSolve[{{({expresion1}) == ({expresion2}), {x_min} <= x <= {x_max}}}, x, Reals]]"
+    return analizar_lista_wolfram(comando)
+
+def generar_puntos_grafica(expresion, x_min, x_max, puntos=300):
     try:
         paso = (x_max - x_min) / puntos
         comando = f"N[Table[{{x, {expresion}}}, {{x, {x_min}, {x_max}, {paso}}}]]"
@@ -48,25 +56,64 @@ def generar_puntos_grafica(expresion, x_min=-10, x_max=10, puntos=300):
         x_vals = [float(p[0]) for p in puntos_raw]
         y_vals = [float(p[1]) for p in puntos_raw]
         return x_vals, y_vals
-    except Exception:
+    except:
         return None, None
 
+def generar_superficie_3d(expresion, x_min=-5, x_max=5, y_min=-5, y_max=5, resolucion=40):
+    try:
+        paso_x = (x_max - x_min) / resolucion
+        paso_y = (y_max - y_min) / resolucion
+        comando = f"N[Table[{expresion}, {{x, {x_min}, {x_max}, {paso_x}}}, {{y, {y_min}, {y_max}, {paso_y}}}]]"
+        sesion = obtener_sesion()
+        raw = sesion.evaluate(wlexpr(comando))
+        
+        try:
+            z_vals = np.array(raw, dtype=float)
+        except:
+            z_vals = np.zeros((resolucion + 1, resolucion + 1))
+            for i, row in enumerate(raw):
+                for j, val in enumerate(row):
+                    try: z_vals[i, j] = float(val)
+                    except: z_vals[i, j] = np.nan
+        
+        x_vals = np.linspace(x_min, x_max, resolucion + 1)
+        y_vals = np.linspace(y_min, y_max, resolucion + 1)
+        return x_vals, y_vals, z_vals
+    except:
+        return None, None, None
+
 def obtener_raices(expresion, x_min, x_max):
-    comando = f"Quiet[Cases[N[Solve[{expresion} == 0 && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]]"
+    comando = f"Quiet[x /. NSolve[{{{expresion} == 0, {x_min} <= x <= {x_max}}}, x, Reals]]"
     return analizar_lista_wolfram(comando)
 
 def obtener_extremos(expresion, x_min, x_max):
-    comando = f"Quiet[Cases[N[Solve[D[{expresion}, x] == 0 && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]]"
+    comando = f"Quiet[x /. NSolve[{{D[{expresion}, x] == 0, {x_min} <= x <= {x_max}}}, x, Reals]]"
     return analizar_lista_wolfram(comando)
 
-def obtener_intersecciones(expresion1, expresion2, x_min, x_max):
-    comando = f"Quiet[Cases[N[Solve[{expresion1} == {expresion2} && {x_min} <= x <= {x_max}, x, Reals]], (x -> v_) -> v]]"
-    return analizar_lista_wolfram(comando)
+def obtener_extremos_3d(expresion, x_min, x_max, y_min, y_max):
+    comando = f"Quiet[Cases[NSolve[{{D[{expresion}, x] == 0, D[{expresion}, y] == 0, {x_min} <= x <= {x_max}, {y_min} <= y <= {y_max}}}, {{x, y}}, Reals], {{x -> vx_, y -> vy_}} :> {{vx, vy}}]]"
+    res = ejecutar_en_wolfram(comando)
+    res = res.replace("{", "").replace("}", "")
+    if not res or "Error" in res or "x" in res: return [], []
+    parts = res.split(",")
+    xs, ys = [], []
+    try:
+        for i in range(0, len(parts), 2):
+            xs.append(float(parts[i].strip()))
+            ys.append(float(parts[i+1].strip()))
+    except: pass
+    return xs, ys
 
 def evaluar_en_puntos(expresion, puntos_x):
     if not puntos_x: return []
-    arr = "{" + ",".join(str(x) for x in puntos_x) + "}"
-    comando = f"N[Table[{expresion}, {{x, {arr}}}]]"
+    lista_pts = "{" + ",".join(str(x) for x in puntos_x) + "}"
+    comando = f"N[Table[{expresion} /. x -> val, {{val, {lista_pts}}}]]"
+    return analizar_lista_wolfram(comando)
+
+def evaluar_en_puntos_3d(expresion, puntos_x, puntos_y):
+    if not puntos_x: return []
+    lista_pts = "{" + ",".join(f"{{{x},{y}}}" for x,y in zip(puntos_x, puntos_y)) + "}"
+    comando = f"N[Table[{expresion} /. {{x -> pt[[1]], y -> pt[[2]]}}, {{pt, {lista_pts}}}]]"
     return analizar_lista_wolfram(comando)
 
 def calcular_area_definida(expresion, x_min, x_max):
@@ -75,6 +122,13 @@ def calcular_area_definida(expresion, x_min, x_max):
 
 def calcular_area_entre_curvas(expresion1, expresion2, x_min, x_max):
     comando = f"Quiet[N[Integrate[Abs[({expresion1}) - ({expresion2})], {{x, {x_min}, {x_max}}}]]]"
+    return ejecutar_en_wolfram(comando)
+
+def calcular_volumen(expr_f, expr_g, x_min, x_max, y_min, y_max):
+    if expr_g:
+        comando = f"Quiet[N[Integrate[Abs[({expr_f}) - ({expr_g})], {{x, {x_min}, {x_max}}}, {{y, {y_min}, {y_max}}}]]]"
+    else:
+        comando = f"Quiet[N[Integrate[{expr_f}, {{x, {x_min}, {x_max}}}, {{y, {y_min}, {y_max}}}]]]"
     return ejecutar_en_wolfram(comando)
 
 def derivar(expresion, variable="x"):
